@@ -1,0 +1,19 @@
+{
+  "dependencies": {
+    "@oriolrius/node-red-contrib-kafka": "^6.1.1",
+    "@pyroscope/nodejs": "^0.4.8",
+    "express": "^5.1.0",
+    "node-red": "^4.1.1",
+    "node-red-contrib-opentelemetry": "^1.6.3"
+  },
+  "name": "node-red",
+  "version": "1.0.0",
+  "main": "start-nodered-with-profiling.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "description": ""
+}

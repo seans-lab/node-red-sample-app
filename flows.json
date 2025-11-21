@@ -1,0 +1,493 @@
+[
+  {
+    "id": "ecommerce-tab",
+    "type": "tab",
+    "label": "E-Commerce Application",
+    "disabled": false,
+    "info": "Complete e-commerce application with Kafka messaging"
+  },
+  {
+    "id": "order-service-http",
+    "type": "http in",
+    "z": "ecommerce-tab",
+    "name": "POST /api/orders",
+    "url": "/api/orders",
+    "method": "post",
+    "upload": false,
+    "swaggerDoc": "",
+    "x": 140,
+    "y": 100,
+    "wires": [
+      [
+        "validate-order"
+      ]
+    ]
+  },
+  {
+    "id": "validate-order",
+    "type": "function",
+    "z": "ecommerce-tab",
+    "name": "Validate Order",
+    "func": "// Simulate order validation\nconst order = msg.payload;\n\nif (!order.customerId || !order.items || order.items.length === 0) {\n    msg.statusCode = 400;\n    msg.payload = { error: 'Invalid order: missing customerId or items' };\n    return [null, msg];\n}\n\n// Generate order ID\nconst orderId = 'ORD-' + Date.now() + '-' + Math.random().toString(36).substr(2, 9);\n\n// Calculate total\nlet total = 0;\nfor (let item of order.items) {\n    total += (item.price || 0) * (item.quantity || 0);\n}\n\nmsg.orderId = orderId;\nmsg.payload = {\n    orderId: orderId,\n    customerId: order.customerId,\n    items: order.items,\n    total: total,\n    status: 'pending',\n    timestamp: new Date().toISOString()\n};\n\n// Store order in context for later retrieval\nconst orders = flow.get('orders') || {};\norders[orderId] = msg.payload;\nflow.set('orders', orders);\n\nreturn [msg, null];",
+    "outputs": 2,
+    "noerr": 0,
+    "x": 340,
+    "y": 100,
+    "wires": [
+      [
+        "publish-order-created"
+      ],
+      [
+        "http-response"
+      ]
+    ]
+  },
+  {
+    "id": "publish-order-created",
+    "type": "oriolrius-kafka-producer",
+    "z": "ecommerce-tab",
+    "name": "Publish to order-created",
+    "broker": "kafka-broker-config",
+    "topic": "order-created",
+    "x": 570,
+    "y": 100,
+    "wires": [
+      [
+        "http-response"
+      ]
+    ],
+    "requireAcks": 1,
+    "ackTimeoutMs": 1000,
+    "attributes": 0,
+    "useSchemaValidation": false,
+    "validateOnly": false,
+    "useiot": false
+  },
+  {
+    "id": "http-response",
+    "type": "http response",
+    "z": "ecommerce-tab",
+    "name": "Order Response",
+    "statusCode": "",
+    "headers": {},
+    "x": 790,
+    "y": 100,
+    "wires": []
+  },
+  {
+    "id": "consume-order-created",
+    "type": "oriolrius-kafka-consumer",
+    "z": "ecommerce-tab",
+    "name": "Consume order-created",
+    "broker": "kafka-broker-config",
+    "x": 160,
+    "y": 200,
+    "wires": [
+      [
+        "check-inventory"
+      ]
+    ],
+    "groupid": "inventory-service",
+    "fromOffset": "latest",
+    "outOfRangeOffset": "latest",
+    "encoding": "utf8",
+    "useSchemaValidation": false,
+    "topic": "order-created"
+  },
+  {
+    "id": "check-inventory",
+    "type": "function",
+    "z": "ecommerce-tab",
+    "name": "Check Inventory",
+    "func": "// Parse Kafka message\nlet order;\ntry {\n    order = typeof msg.payload === 'string' ? JSON.parse(msg.payload) : msg.payload;\n} catch (e) {\n    node.error('Failed to parse order', msg);\n    return null;\n}\n\n// Simulate inventory check\nconst inventory = flow.get('inventory') || {\n    'ITEM-001': 100,\n    'ITEM-002': 50,\n    'ITEM-003': 200\n};\n\nlet available = true;\nlet unavailableItems = [];\n\nfor (let item of order.items) {\n    const itemId = item.itemId || item.id;\n    const stock = inventory[itemId] || 0;\n    \n    if (stock < item.quantity) {\n        available = false;\n        unavailableItems.push(itemId);\n    }\n}\n\nmsg.payload = {\n    orderId: order.orderId,\n    available: available,\n    unavailableItems: unavailableItems,\n    timestamp: new Date().toISOString()\n};\n\nif (available) {\n    // Reserve inventory\n    for (let item of order.items) {\n        const itemId = item.itemId || item.id;\n        inventory[itemId] -= item.quantity;\n    }\n    flow.set('inventory', inventory);\n    \n    node.status({fill: 'green', shape: 'dot', text: 'Items reserved'});\n    return [msg, null];\n} else {\n    node.status({fill: 'red', shape: 'dot', text: 'Insufficient stock'});\n    return [null, msg];\n}\n",
+    "outputs": 2,
+    "noerr": 0,
+    "x": 380,
+    "y": 200,
+    "wires": [
+      [
+        "publish-inventory-reserved"
+      ],
+      [
+        "publish-inventory-failed"
+      ]
+    ]
+  },
+  {
+    "id": "publish-inventory-reserved",
+    "type": "oriolrius-kafka-producer",
+    "z": "ecommerce-tab",
+    "name": "Publish to inventory-reserved",
+    "broker": "kafka-broker-config",
+    "topic": "inventory-reserved",
+    "x": 630,
+    "y": 180,
+    "wires": [
+      []
+    ],
+    "requireAcks": 1,
+    "ackTimeoutMs": 1000,
+    "attributes": 0,
+    "useSchemaValidation": false,
+    "validateOnly": false,
+    "useiot": false
+  },
+  {
+    "id": "publish-inventory-failed",
+    "type": "oriolrius-kafka-producer",
+    "z": "ecommerce-tab",
+    "name": "Publish to inventory-failed",
+    "broker": "kafka-broker-config",
+    "topic": "inventory-failed",
+    "x": 620,
+    "y": 220,
+    "wires": [
+      []
+    ],
+    "requireAcks": 1,
+    "ackTimeoutMs": 1000,
+    "attributes": 0,
+    "useSchemaValidation": false,
+    "validateOnly": false,
+    "useiot": false
+  },
+  {
+    "id": "consume-inventory-reserved",
+    "type": "oriolrius-kafka-consumer",
+    "z": "ecommerce-tab",
+    "name": "Consume inventory-reserved",
+    "broker": "kafka-broker-config",
+    "x": 170,
+    "y": 320,
+    "wires": [
+      [
+        "process-payment"
+      ]
+    ],
+    "groupid": "payment-service",
+    "fromOffset": "latest",
+    "outOfRangeOffset": "latest",
+    "encoding": "utf8",
+    "useSchemaValidation": false,
+    "topic": "inventory-reserved"
+  },
+  {
+    "id": "process-payment",
+    "type": "function",
+    "z": "ecommerce-tab",
+    "name": "Process Payment",
+    "func": "// Parse Kafka message\nlet inventoryEvent;\ntry {\n    inventoryEvent = typeof msg.payload === 'string' ? JSON.parse(msg.payload) : msg.payload;\n} catch (e) {\n    node.error('Failed to parse inventory event', msg);\n    return null;\n}\n\nconst orderId = inventoryEvent.orderId;\n\n// Get order details\nconst orders = flow.get('orders') || {};\nconst order = orders[orderId];\n\nif (!order) {\n    node.error('Order not found: ' + orderId);\n    return null;\n}\n\n// Simulate payment processing (90% success rate)\nconst paymentSuccess = Math.random() > 0.1;\n\nif (paymentSuccess) {\n    const transactionId = 'TXN-' + Date.now() + '-' + Math.random().toString(36).substr(2, 9);\n    \n    msg.payload = {\n        orderId: orderId,\n        transactionId: transactionId,\n        amount: order.total,\n        status: 'completed',\n        timestamp: new Date().toISOString()\n    };\n    \n    // Update order status\n    order.status = 'paid';\n    order.transactionId = transactionId;\n    orders[orderId] = order;\n    flow.set('orders', orders);\n    \n    node.status({fill: 'green', shape: 'dot', text: 'Payment successful'});\n    return [msg, null];\n} else {\n    msg.payload = {\n        orderId: orderId,\n        error: 'Payment declined',\n        timestamp: new Date().toISOString()\n    };\n    \n    node.status({fill: 'red', shape: 'dot', text: 'Payment failed'});\n    return [null, msg];\n}\n",
+    "outputs": 2,
+    "noerr": 0,
+    "x": 390,
+    "y": 320,
+    "wires": [
+      [
+        "publish-payment-completed"
+      ],
+      [
+        "publish-payment-failed"
+      ]
+    ]
+  },
+  {
+    "id": "publish-payment-completed",
+    "type": "oriolrius-kafka-producer",
+    "z": "ecommerce-tab",
+    "name": "Publish to payment-completed",
+    "broker": "kafka-broker-config",
+    "topic": "payment-completed",
+    "x": 630,
+    "y": 300,
+    "wires": [
+      []
+    ],
+    "requireAcks": 1,
+    "ackTimeoutMs": 1000,
+    "attributes": 0,
+    "useSchemaValidation": false,
+    "validateOnly": false,
+    "useiot": false
+  },
+  {
+    "id": "publish-payment-failed",
+    "type": "oriolrius-kafka-producer",
+    "z": "ecommerce-tab",
+    "name": "Publish to payment-failed",
+    "broker": "kafka-broker-config",
+    "topic": "payment-failed",
+    "x": 620,
+    "y": 340,
+    "wires": [
+      []
+    ],
+    "requireAcks": 1,
+    "ackTimeoutMs": 1000,
+    "attributes": 0,
+    "useSchemaValidation": false,
+    "validateOnly": false,
+    "useiot": false
+  },
+  {
+    "id": "consume-payment-completed",
+    "type": "oriolrius-kafka-consumer",
+    "z": "ecommerce-tab",
+    "name": "Consume payment-completed",
+    "broker": "kafka-broker-config",
+    "x": 170,
+    "y": 440,
+    "wires": [
+      [
+        "create-shipment"
+      ]
+    ],
+    "groupid": "shipping-service",
+    "fromOffset": "latest",
+    "outOfRangeOffset": "latest",
+    "encoding": "utf8",
+    "useSchemaValidation": false,
+    "topic": "payment-completed"
+  },
+  {
+    "id": "create-shipment",
+    "type": "function",
+    "z": "ecommerce-tab",
+    "name": "Create Shipment",
+    "func": "// Parse Kafka message\nlet paymentEvent;\ntry {\n    paymentEvent = typeof msg.payload === 'string' ? JSON.parse(msg.payload) : msg.payload;\n} catch (e) {\n    node.error('Failed to parse payment event', msg);\n    return null;\n}\n\nconst orderId = paymentEvent.orderId;\n\n// Get order details\nconst orders = flow.get('orders') || {};\nconst order = orders[orderId];\n\nif (!order) {\n    node.error('Order not found: ' + orderId);\n    return null;\n}\n\n// Create shipment\nconst trackingNumber = 'TRACK-' + Date.now() + '-' + Math.random().toString(36).substr(2, 9);\nconst estimatedDelivery = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString();\n\nmsg.payload = {\n    orderId: orderId,\n    trackingNumber: trackingNumber,\n    status: 'shipped',\n    estimatedDelivery: estimatedDelivery,\n    timestamp: new Date().toISOString()\n};\n\n// Update order status\norder.status = 'shipped';\norder.trackingNumber = trackingNumber;\norder.estimatedDelivery = estimatedDelivery;\norders[orderId] = order;\nflow.set('orders', orders);\n\nnode.status({fill: 'green', shape: 'dot', text: 'Shipment created'});\n\nreturn msg;\n",
+    "outputs": 1,
+    "noerr": 0,
+    "x": 390,
+    "y": 440,
+    "wires": [
+      [
+        "publish-order-shipped"
+      ]
+    ]
+  },
+  {
+    "id": "publish-order-shipped",
+    "type": "oriolrius-kafka-producer",
+    "z": "ecommerce-tab",
+    "name": "Publish to order-shipped",
+    "broker": "kafka-broker-config",
+    "topic": "order-shipped",
+    "x": 620,
+    "y": 440,
+    "wires": [
+      []
+    ],
+    "requireAcks": 1,
+    "ackTimeoutMs": 1000,
+    "attributes": 0,
+    "useSchemaValidation": false,
+    "validateOnly": false,
+    "useiot": false
+  },
+  {
+    "id": "get-order-status",
+    "type": "http in",
+    "z": "ecommerce-tab",
+    "name": "GET /api/orders/:orderId",
+    "url": "/api/orders/:orderId",
+    "method": "get",
+    "upload": false,
+    "swaggerDoc": "",
+    "x": 170,
+    "y": 560,
+    "wires": [
+      [
+        "retrieve-order"
+      ]
+    ]
+  },
+  {
+    "id": "retrieve-order",
+    "type": "function",
+    "z": "ecommerce-tab",
+    "name": "Retrieve Order",
+    "func": "const orderId = msg.req.params.orderId;\nconst orders = flow.get('orders') || {};\n\nif (orders[orderId]) {\n    msg.payload = orders[orderId];\n    msg.statusCode = 200;\n} else {\n    msg.payload = { error: 'Order not found' };\n    msg.statusCode = 404;\n}\n\nreturn msg;",
+    "outputs": 1,
+    "noerr": 0,
+    "x": 420,
+    "y": 560,
+    "wires": [
+      [
+        "order-status-response"
+      ]
+    ]
+  },
+  {
+    "id": "order-status-response",
+    "type": "http response",
+    "z": "ecommerce-tab",
+    "name": "Status Response",
+    "statusCode": "",
+    "headers": {},
+    "x": 630,
+    "y": 560,
+    "wires": []
+  },
+  {
+    "id": "consume-payment-failed",
+    "type": "oriolrius-kafka-consumer",
+    "z": "ecommerce-tab",
+    "name": "Consume payment-failed",
+    "broker": "kafka-broker-config",
+    "x": 160,
+    "y": 660,
+    "wires": [
+      [
+        "rollback-inventory"
+      ]
+    ],
+    "groupid": "inventory-rollback-service",
+    "fromOffset": "latest",
+    "outOfRangeOffset": "latest",
+    "encoding": "utf8",
+    "useSchemaValidation": false,
+    "topic": "payment-failed"
+  },
+  {
+    "id": "rollback-inventory",
+    "type": "function",
+    "z": "ecommerce-tab",
+    "name": "Rollback Inventory",
+    "func": "// Parse Kafka message\nlet paymentEvent;\ntry {\n    paymentEvent = typeof msg.payload === 'string' ? JSON.parse(msg.payload) : msg.payload;\n} catch (e) {\n    node.error('Failed to parse payment failed event', msg);\n    return null;\n}\n\nconst orderId = paymentEvent.orderId;\n\n// Get order details\nconst orders = flow.get('orders') || {};\nconst order = orders[orderId];\n\nif (!order) {\n    node.error('Order not found: ' + orderId);\n    return null;\n}\n\n// Restore inventory\nconst inventory = flow.get('inventory') || {};\nfor (let item of order.items) {\n    const itemId = item.itemId || item.id;\n    inventory[itemId] = (inventory[itemId] || 0) + item.quantity;\n}\nflow.set('inventory', inventory);\n\n// Update order status\norder.status = 'cancelled';\norder.cancelReason = 'Payment failed';\norders[orderId] = order;\nflow.set('orders', orders);\n\nmsg.payload = {\n    orderId: orderId,\n    status: 'inventory-rolled-back',\n    timestamp: new Date().toISOString()\n};\n\nnode.status({fill: 'yellow', shape: 'dot', text: 'Inventory restored'});\n\nreturn msg;\n",
+    "outputs": 1,
+    "noerr": 0,
+    "x": 400,
+    "y": 660,
+    "wires": [
+      [
+        "log-rollback"
+      ]
+    ]
+  },
+  {
+    "id": "log-rollback",
+    "type": "debug",
+    "z": "ecommerce-tab",
+    "name": "Log Rollback",
+    "active": true,
+    "tosidebar": true,
+    "console": false,
+    "tostatus": false,
+    "complete": "payload",
+    "targetType": "msg",
+    "x": 610,
+    "y": 660,
+    "wires": []
+  },
+  {
+    "id": "consume-inventory-failed",
+    "type": "oriolrius-kafka-consumer",
+    "z": "ecommerce-tab",
+    "name": "Consume inventory-failed",
+    "broker": "kafka-broker-config",
+    "x": 160,
+    "y": 740,
+    "wires": [
+      [
+        "cancel-order"
+      ]
+    ],
+    "groupid": "order-cancellation-service",
+    "fromOffset": "latest",
+    "outOfRangeOffset": "latest",
+    "encoding": "utf8",
+    "useSchemaValidation": false,
+    "topic": "inventory-failed"
+  },
+  {
+    "id": "cancel-order",
+    "type": "function",
+    "z": "ecommerce-tab",
+    "name": "Cancel Order",
+    "func": "// Parse Kafka message\nlet inventoryEvent;\ntry {\n    inventoryEvent = typeof msg.payload === 'string' ? JSON.parse(msg.payload) : msg.payload;\n} catch (e) {\n    node.error('Failed to parse inventory failed event', msg);\n    return null;\n}\n\nconst orderId = inventoryEvent.orderId;\n\n// Get order details\nconst orders = flow.get('orders') || {};\nconst order = orders[orderId];\n\nif (order) {\n    order.status = 'cancelled';\n    order.cancelReason = 'Insufficient inventory';\n    orders[orderId] = order;\n    flow.set('orders', orders);\n}\n\nmsg.payload = {\n    orderId: orderId,\n    status: 'cancelled',\n    reason: 'Insufficient inventory',\n    unavailableItems: inventoryEvent.unavailableItems,\n    timestamp: new Date().toISOString()\n};\n\nnode.status({fill: 'red', shape: 'dot', text: 'Order cancelled'});\n\nreturn msg;\n",
+    "outputs": 1,
+    "noerr": 0,
+    "x": 390,
+    "y": 740,
+    "wires": [
+      [
+        "log-cancellation"
+      ]
+    ]
+  },
+  {
+    "id": "log-cancellation",
+    "type": "debug",
+    "z": "ecommerce-tab",
+    "name": "Log Cancellation",
+    "active": true,
+    "tosidebar": true,
+    "console": false,
+    "tostatus": false,
+    "complete": "payload",
+    "targetType": "msg",
+    "x": 610,
+    "y": 740,
+    "wires": []
+  },
+  {
+    "id": "init-inventory",
+    "type": "inject",
+    "z": "ecommerce-tab",
+    "name": "Initialize Inventory (Manual)",
+    "props": [],
+    "repeat": "",
+    "crontab": "",
+    "once": true,
+    "onceDelay": 0.1,
+    "x": 200,
+    "y": 60,
+    "wires": [
+      [
+        "setup-inventory"
+      ]
+    ]
+  },
+  {
+    "id": "setup-inventory",
+    "type": "function",
+    "z": "ecommerce-tab",
+    "name": "Setup Initial Inventory",
+    "func": "// Initialize inventory with some items\nconst inventory = {\n    'ITEM-001': 100,\n    'ITEM-002': 50,\n    'ITEM-003': 200,\n    'ITEM-004': 75,\n    'ITEM-005': 150\n};\n\nflow.set('inventory', inventory);\nflow.set('orders', {});\n\nnode.status({fill: 'green', shape: 'dot', text: 'Inventory initialized'});\n\nmsg.payload = { status: 'Inventory initialized', inventory: inventory };\nreturn msg;",
+    "outputs": 1,
+    "noerr": 0,
+    "x": 470,
+    "y": 60,
+    "wires": [
+      [
+        "inventory-log"
+      ]
+    ]
+  },
+  {
+    "id": "inventory-log",
+    "type": "debug",
+    "z": "ecommerce-tab",
+    "name": "Inventory Log",
+    "active": true,
+    "tosidebar": true,
+    "console": false,
+    "tostatus": false,
+    "complete": "payload",
+    "targetType": "msg",
+    "x": 710,
+    "y": 60,
+    "wires": []
+  },
+  {
+    "id": "kafka-broker-config",
+    "type": "oriolrius-kafka-broker",
+    "name": "Local Kafka",
+    "hosts": "localhost:9092",
+    "usesasl": false,
+    "saslmechanism": "plain",
+    "usetls": false,
+    "selfsign": false,
+    "useiot": false,
+    "iotType": "props"
+  }
+]
